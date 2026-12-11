@@ -1,0 +1,13 @@
+Tap to Snooze
+Copyright 2026 popy2k14
+
+This product includes code adapted from:
+
+- ks-noise-wake (https://github.com/DanieldJonge/ks-noise-wake), Copyright Daniël de Jonge,
+  licensed under the Apache License, Version 2.0: microphone capture through AudioRecord and the
+  listener thread pattern (src/ks/tapsnooze/Microphone.java, AndroidMicrophone.java, TapSnoozePlugin.java).
+- ks-reolink-doorbell-intercom (https://github.com/patrick11994/ks-reolink-doorbell-intercom),
+  licensed under the Apache License, Version 2.0: the choice of Android audio sources
+  offered under Audio source (MicCapture.java, used in AndroidMicrophone.java).
+- Kiosk Satellite plugin template (https://github.com/jxlarrea/kiosk-satellite-plugins), licensed under
+  the Apache License, Version 2.0: SDK interfaces in sdk/ and build tools in tools/.

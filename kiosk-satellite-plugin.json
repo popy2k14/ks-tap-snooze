@@ -1,0 +1,329 @@
+{
+  "schemaVersion": 1,
+  "apiVersion": 1,
+  "id": "ks-tap-snooze",
+  "name": "Tap to Snooze",
+  "version": "0.8.0",
+  "minAndroidSdk": 24,
+  "minAppVersion": "2026.11.31",
+  "entryClass": "ks.tapsnooze.TapSnoozePlugin",
+  "description": "Snoozes a ringing Kiosk Satellite alarm when you tap or slap the top of the device, like Tap to Snooze on Echo devices. It never stops an alarm, it only snoozes. The microphone is open only while an alarm rings or Calibration mode is on. Audio is measured on the device and never stored or sent.",
+  "author": "popy2k14",
+  "license": "Apache-2.0",
+  "icon": "icon.png",
+  "capabilities": [
+    "entities",
+    "host.read",
+    "host.control"
+  ],
+  "headless": true,
+  "settings": [
+    {
+      "key": "enabled",
+      "type": "boolean",
+      "title": "Tap to Snooze",
+      "default": true,
+      "group": "General",
+      "description": "Tap or slap the top of the device while an alarm rings to snooze it. Off, the microphone stays closed. The plugin never stops an alarm, it only snoozes."
+    },
+    {
+      "key": "confirmMode",
+      "type": "string",
+      "title": "Confirm a snooze with",
+      "default": "sound",
+      "choices": "plugin",
+      "group": "Confirmation",
+      "description": "What you hear once the alarm is snoozed: a sound, a sentence, both or nothing."
+    },
+    {
+      "key": "confirmationSound",
+      "type": "string",
+      "title": "Sound",
+      "default": "builtin",
+      "choices": "plugin",
+      "group": "Confirmation",
+      "visibleWhen": {
+        "key": "confirmMode",
+        "equals": [
+          "sound",
+          "both"
+        ]
+      },
+      "description": "The built-in sound or a file from the Kiosk Satellite sounds folder. Refresh after adding files."
+    },
+    {
+      "key": "confirmationSoundVolume",
+      "type": "number",
+      "title": "Sound volume",
+      "default": 25,
+      "min": 5,
+      "max": 100,
+      "step": 5,
+      "unit": "%",
+      "group": "Confirmation",
+      "visibleWhen": {
+        "key": "confirmMode",
+        "equals": [
+          "sound",
+          "both"
+        ]
+      },
+      "description": "Never louder than the alarm volume."
+    },
+    {
+      "key": "confirmationText",
+      "type": "string",
+      "title": "Sentence",
+      "default": "",
+      "group": "Confirmation",
+      "visibleWhen": {
+        "key": "confirmMode",
+        "equals": [
+          "speech",
+          "both"
+        ]
+      },
+      "description": "Said in the Alarms voice. Empty says \"Snoozing until {time}.\" in the speech language. Placeholders: {time} the snooze end, {minutes} the minutes until then, {count} how often this alarm was snoozed, {nth} the same as a word (\"Second\"). Up to 250 characters."
+    },
+    {
+      "key": "speechLanguage",
+      "type": "string",
+      "title": "Speech language",
+      "default": "auto",
+      "choices": "plugin",
+      "group": "Confirmation",
+      "visibleWhen": {
+        "key": "confirmMode",
+        "equals": [
+          "speech",
+          "both"
+        ]
+      },
+      "description": "Language of the default sentence, {time} and {nth}. Use the language of your sentence and of the Alarms voice. Automatic follows the device and uses English for languages other than German."
+    },
+    {
+      "key": "confirmationSpeechVolume",
+      "type": "number",
+      "title": "Speech volume",
+      "default": 30,
+      "min": 5,
+      "max": 100,
+      "step": 5,
+      "unit": "%",
+      "group": "Confirmation",
+      "visibleWhen": {
+        "key": "confirmMode",
+        "equals": [
+          "speech",
+          "both"
+        ]
+      },
+      "description": "Never louder than the alarm volume."
+    },
+    {
+      "key": "confirmAnySnooze",
+      "type": "boolean",
+      "title": "Confirm every snooze",
+      "default": false,
+      "group": "Confirmation",
+      "visibleWhen": {
+        "key": "confirmMode",
+        "notEquals": "off"
+      },
+      "description": "Also confirm a snooze from the screen, a voice command or Home Assistant, not only one from a tap."
+    },
+    {
+      "key": "calibrate",
+      "type": "boolean",
+      "title": "Calibration mode",
+      "default": false,
+      "group": "Calibration",
+      "description": "Opens the microphone without an alarm and shows below what it hears and whether a tap would snooze. Nothing is snoozed while it is on, even if an alarm rings. Turns itself off after the time set under Advanced."
+    },
+    {
+      "key": "showAdvanced",
+      "type": "boolean",
+      "title": "Show advanced settings",
+      "default": false,
+      "group": "Advanced",
+      "description": "Device profile, detection thresholds, audio source and diagnostics. The defaults suit most devices."
+    },
+    {
+      "key": "profile",
+      "type": "string",
+      "title": "Device profile",
+      "default": "auto",
+      "choices": "plugin",
+      "group": "Advanced",
+      "visibleWhen": {
+        "key": "showAdvanced",
+        "equals": true
+      },
+      "description": "Detection thresholds measured for a device. Automatic picks by device, and Generic for devices without a profile."
+    },
+    {
+      "key": "tapMinLevelDb",
+      "type": "number",
+      "title": "Minimum loudness",
+      "default": 0,
+      "min": -70,
+      "max": 0,
+      "step": 1,
+      "unit": "dBFS",
+      "group": "Advanced",
+      "visibleWhen": {
+        "key": "showAdvanced",
+        "equals": true
+      },
+      "description": "0 uses the profile. Lower values hear softer taps and more false ones."
+    },
+    {
+      "key": "tapJumpDb",
+      "type": "number",
+      "title": "Minimum jump",
+      "default": 0,
+      "min": 0,
+      "max": 40,
+      "step": 1,
+      "unit": "dB",
+      "group": "Advanced",
+      "visibleWhen": {
+        "key": "showAdvanced",
+        "equals": true
+      },
+      "description": "How much louder than the moment before a tap must be. 0 uses the profile."
+    },
+    {
+      "key": "tapBassRiseDb",
+      "type": "number",
+      "title": "Minimum bass rise",
+      "default": 0,
+      "min": 0,
+      "max": 60,
+      "step": 1,
+      "unit": "dB",
+      "group": "Advanced",
+      "visibleWhen": {
+        "key": "showAdvanced",
+        "equals": true
+      },
+      "description": "A tap shakes the housing, so its bass jumps. 0 uses the profile."
+    },
+    {
+      "key": "tapBassBalanceDb",
+      "type": "number",
+      "title": "Maximum treble lead",
+      "default": 0,
+      "min": 0,
+      "max": 40,
+      "step": 1,
+      "unit": "dB",
+      "group": "Advanced",
+      "visibleWhen": {
+        "key": "showAdvanced",
+        "equals": true
+      },
+      "description": "How far the treble may rise above the bass, so voices and music do not count. 0 uses the profile."
+    },
+    {
+      "key": "bassOnsets",
+      "type": "boolean",
+      "title": "Bass onsets",
+      "default": true,
+      "group": "Advanced",
+      "visibleWhen": {
+        "key": "showAdvanced",
+        "equals": true
+      },
+      "description": "Also judge sounds whose bass alone jumps, so lighter taps count over a ringing alarm. On for every device."
+    },
+    {
+      "key": "snoozeDelayMs",
+      "type": "number",
+      "title": "Snooze delay",
+      "default": 500,
+      "min": 0,
+      "max": 3000,
+      "step": 50,
+      "unit": "ms",
+      "group": "Advanced",
+      "visibleWhen": {
+        "key": "showAdvanced",
+        "equals": true
+      },
+      "description": "Waits this long after a tap and snoozes only if the alarm still rings, so pressing Stop on the screen is not turned into a snooze."
+    },
+    {
+      "key": "calibrateMinutes",
+      "type": "number",
+      "title": "Calibration ends after",
+      "default": 5,
+      "min": 1,
+      "max": 30,
+      "step": 1,
+      "unit": "min",
+      "group": "Advanced",
+      "visibleWhen": {
+        "key": "showAdvanced",
+        "equals": true
+      },
+      "description": "Calibration mode turns itself off after this long."
+    },
+    {
+      "key": "audioSource",
+      "type": "select",
+      "title": "Audio source",
+      "default": "Microphone",
+      "options": [
+        "Microphone",
+        "Camcorder",
+        "Unprocessed",
+        "Voice recognition"
+      ],
+      "group": "Advanced",
+      "visibleWhen": {
+        "key": "showAdvanced",
+        "equals": true
+      },
+      "description": "The Android source the microphone opens with. Microphone works on Echo Show devices."
+    },
+    {
+      "key": "tapLog",
+      "type": "boolean",
+      "title": "Tap log",
+      "default": false,
+      "group": "Advanced",
+      "visibleWhen": {
+        "key": "showAdvanced",
+        "equals": true
+      },
+      "description": "Shows the last sounds with their measurements below, for tuning the thresholds. Numbers only, never audio."
+    }
+  ],
+  "groups": [
+    {
+      "title": "General",
+      "readingsTitle": "Status",
+      "readings": [
+        "text_sensor.last_detection",
+        "sensor.ring_snoozes",
+        "switch.enabled"
+      ]
+    },
+    {
+      "title": "Calibration",
+      "readingsTitle": "What the microphone hears",
+      "readings": [
+        "text_sensor.calibration",
+        "switch.calibrate"
+      ]
+    },
+    {
+      "title": "Advanced",
+      "readingsTitle": "Diagnostics",
+      "readings": [
+        "text_sensor.tap_log"
+      ]
+    }
+  ]
+}
