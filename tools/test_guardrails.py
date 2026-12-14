@@ -1,6 +1,6 @@
 """Enforce the project's hard rules on the source tree.
 
-1. The plugin only snoozes: it may run only allow-listed KS commands, and the names of the
+1. The plugin only snoozes a ring or ends a sunrise (the alarm then still rings): it may run only allow-listed KS commands, and the names of the
    alarm commands that end or skip an alarm must not appear anywhere in our code or tests.
    They are assembled from fragments here so this file does not contain them either.
 2. No network access from the plugin.
@@ -11,7 +11,8 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-ALLOWED_COMMANDS = {'getAlarmState', 'snoozeAlarm', 'sayAlarm', 'getDeviceInfo', 'getHostApi', 'getWakeWordState'}
+ALLOWED_COMMANDS = {'getAlarmState', 'snoozeAlarm', 'sayAlarm', 'getDeviceInfo', 'getHostApi', 'getWakeWordState',
+                    'endAlarmSunrise'}
 FORBIDDEN_WORDS = ['st' + 'opAlarm', 'sk' + 'ipNextAlarm']
 FORBIDDEN_IN_PLUGIN = [
     r'\bjava\.net\b', r'\bjavax\.net\b', r'\bokhttp', r'HttpURLConnection', r'\bSocket\b', r'\bURL\s*\(',

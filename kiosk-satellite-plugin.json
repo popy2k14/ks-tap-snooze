@@ -3,11 +3,11 @@
   "apiVersion": 1,
   "id": "ks-tap-snooze",
   "name": "Tap to Snooze",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "minAndroidSdk": 24,
   "minAppVersion": "2026.11.31",
   "entryClass": "ks.tapsnooze.TapSnoozePlugin",
-  "description": "Snoozes a ringing Kiosk Satellite alarm when you tap or slap the top of the device, like Tap to Snooze on Echo devices. It never stops an alarm, it only snoozes. The microphone is open only while an alarm rings or Calibration mode is on. Audio is measured on the device and never stored or sent.",
+  "description": "Snoozes a ringing Kiosk Satellite alarm when you tap or slap the top of the device, like Tap to Snooze on Echo devices. A tap during an alarm's sunrise ends the sunrise and the alarm still rings at its time. It never stops an alarm. The microphone is open only during an alarm's sunrise, while it rings or while Calibration mode is on. Audio is measured on the device and never stored or sent.",
   "author": "popy2k14",
   "license": "Apache-2.0",
   "icon": "icon.png",
@@ -21,59 +21,32 @@
     {
       "key": "enabled",
       "type": "boolean",
-      "title": "Tap to Snooze",
+      "title": "Tap to Snooze alarms",
       "default": true,
       "group": "General",
-      "description": "Tap or slap the top of the device while an alarm rings to snooze it. Off, the microphone stays closed. The plugin never stops an alarm, it only snoozes."
+      "description": "Tap or slap the top of the device while an alarm rings to snooze it. The plugin never stops an alarm, it only snoozes."
+    },
+    {
+      "key": "sunrise",
+      "type": "boolean",
+      "title": "Tap to Snooze sunrise",
+      "default": true,
+      "group": "General",
+      "description": "Tap the device during an alarm's sunrise to end the sunrise. The screen goes back to its brightness and the alarm still rings at its time. Needs Kiosk Satellite 2026.12.16 or later; on older versions the microphone stays closed during the sunrise. With both switches off, the microphone stays closed."
     },
     {
       "key": "confirmMode",
       "type": "string",
-      "title": "Confirm a snooze with",
+      "title": "Confirm a snoozed alarm with",
       "default": "sound",
       "choices": "plugin",
       "group": "Confirmation",
       "description": "What you hear once the alarm is snoozed: a sound, a sentence, both or nothing."
     },
     {
-      "key": "confirmationSound",
-      "type": "string",
-      "title": "Sound",
-      "default": "builtin",
-      "choices": "plugin",
-      "group": "Confirmation",
-      "visibleWhen": {
-        "key": "confirmMode",
-        "equals": [
-          "sound",
-          "both"
-        ]
-      },
-      "description": "The built-in sound or a file from the Kiosk Satellite sounds folder. Refresh after adding files."
-    },
-    {
-      "key": "confirmationSoundVolume",
-      "type": "number",
-      "title": "Sound volume",
-      "default": 25,
-      "min": 5,
-      "max": 100,
-      "step": 5,
-      "unit": "%",
-      "group": "Confirmation",
-      "visibleWhen": {
-        "key": "confirmMode",
-        "equals": [
-          "sound",
-          "both"
-        ]
-      },
-      "description": "Never louder than the alarm volume."
-    },
-    {
       "key": "confirmationText",
       "type": "string",
-      "title": "Sentence",
+      "title": "Alarm sentence",
       "default": "",
       "group": "Confirmation",
       "visibleWhen": {
@@ -86,20 +59,58 @@
       "description": "Said in the Alarms voice. Empty says \"Snoozing until {time}.\" in the speech language. Placeholders: {time} the snooze end, {minutes} the minutes until then, {count} how often this alarm was snoozed, {nth} the same as a word (\"Second\"). Up to 250 characters."
     },
     {
+      "key": "confirmSunriseMode",
+      "type": "string",
+      "title": "Confirm an ended sunrise with",
+      "default": "sound",
+      "choices": "plugin",
+      "group": "Confirmation",
+      "description": "What you hear once a tap has ended the sunrise: a sound, a sentence, both or nothing. With a sentence, the screen goes back to its brightness once the sentence starts, a moment later."
+    },
+    {
+      "key": "sunriseText",
+      "type": "string",
+      "title": "Sunrise sentence",
+      "default": "",
+      "group": "Confirmation",
+      "visibleWhen": {
+        "key": "confirmSunriseMode",
+        "equals": [
+          "speech",
+          "both"
+        ]
+      },
+      "description": "Said in the Alarms voice. Empty says \"Sunrise ended. Alarm at {time}.\" in the speech language. Placeholders: {time} the time the alarm rings, {minutes} the minutes until then. Up to 250 characters."
+    },
+    {
+      "key": "confirmationSound",
+      "type": "string",
+      "title": "Sound",
+      "default": "builtin",
+      "choices": "plugin",
+      "group": "Confirmation",
+      "description": "The built-in sound or a file from the Kiosk Satellite sounds folder, for alarms and sunrises. Refresh after adding files."
+    },
+    {
+      "key": "confirmationSoundVolume",
+      "type": "number",
+      "title": "Sound volume",
+      "default": 25,
+      "min": 5,
+      "max": 100,
+      "step": 5,
+      "unit": "%",
+      "group": "Confirmation",
+      "description": "Never louder than the alarm volume."
+    },
+    {
       "key": "speechLanguage",
       "type": "string",
       "title": "Speech language",
       "default": "auto",
       "choices": "plugin",
       "group": "Confirmation",
-      "visibleWhen": {
-        "key": "confirmMode",
-        "equals": [
-          "speech",
-          "both"
-        ]
-      },
-      "description": "Language of the default sentence, {time} and {nth}. Use the language of your sentence and of the Alarms voice. Automatic follows the device and uses English for languages other than German."
+      "description": "Language of the default sentences, {time} and {nth}. Use the language of your sentences and of the Alarms voice. Automatic follows the device and uses English for languages other than German."
     },
     {
       "key": "confirmationSpeechVolume",
@@ -111,13 +122,6 @@
       "step": 5,
       "unit": "%",
       "group": "Confirmation",
-      "visibleWhen": {
-        "key": "confirmMode",
-        "equals": [
-          "speech",
-          "both"
-        ]
-      },
       "description": "Never louder than the alarm volume."
     },
     {
@@ -307,7 +311,8 @@
       "readings": [
         "text_sensor.last_detection",
         "sensor.ring_snoozes",
-        "switch.enabled"
+        "switch.enabled",
+        "switch.sunrise"
       ]
     },
     {

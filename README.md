@@ -1,12 +1,12 @@
 # Tap to Snooze
 
-A [Kiosk Satellite](https://github.com/jxlarrea/kiosk-satellite) plugin (SDK 1) that snoozes a ringing alarm when you tap or slap the top of the device, like Tap to Snooze on Echo devices.
+A [Kiosk Satellite](https://github.com/jxlarrea/kiosk-satellite) plugin (SDK 1) that snoozes a ringing alarm when you tap or slap the top of the device, like Tap to Snooze on Echo devices. A tap during an alarm's sunrise ends the sunrise, and the alarm still rings at its time.
 
-**It never stops an alarm. It only snoozes.** The plugin cannot end or skip an alarm: those commands appear nowhere in its code, and a test checks that they never do.
+**It never stops an alarm. It only snoozes a ring or ends a sunrise.** The plugin cannot end or skip an alarm: those commands appear nowhere in its code, and a test checks that they never do.
 
 ## Installation
 
-Needs Kiosk Satellite 2026.11.31 or newer.
+Needs Kiosk Satellite 2026.11.31 or newer. Ending a sunrise with a tap needs 2026.12.16 or newer; on older versions the plugin leaves the sunrise alone and only snoozes the ring.
 
 ### Community Plugins (Recommended)
 
@@ -24,13 +24,15 @@ Or search for `Tap to Snooze` in **Settings > Plugin Manager > Browse plugins** 
 
 ## How it works
 
-While an alarm rings, the plugin listens to the device's microphone. A tap on the housing travels through the case to the microphone as a short, sudden thump with a lot of bass. Voices, music, claps and the alarm's own tone sound different: they build up more slowly, bring little bass or lift the treble far more than the bass. Every 2.5 ms the plugin measures the loudness in four frequency bands and compares it with the moment before. A sound that is loud enough, jumps fast enough and lifts the bass enough is a tap.
+While an alarm rings or its sunrise is going, the plugin listens to the device's microphone. A tap on the housing travels through the case to the microphone as a short, sudden thump with a lot of bass. Voices, music, claps and the alarm's own tone sound different: they build up more slowly, bring little bass or lift the treble far more than the bass. Every 2.5 ms the plugin measures the loudness in four frequency bands and compares it with the moment before. A sound that is loud enough, jumps fast enough and lifts the bass enough is a tap.
 
 After a tap the plugin waits half a second and checks that the alarm still rings. A finger pressing **Stop** on the screen sounds like a tap too, and Kiosk Satellite should get to stop the alarm first. Each ring is snoozed once per ring cycle: after the snooze the microphone closes, and it opens again when the alarm rings again.
 
+During an alarm's sunrise, a tap ends the sunrise the same way a touch on a Clock or Weather Mood screensaver does: the screen goes back to its brightness and the alarm still rings at its time, so "not yet" means "not yet". Then the ring snoozes as usual. **Confirm an ended sunrise with** picks how you hear it, the sound by default. Kiosk Satellite speaks only while an alarm is going, and an ended sunrise is not one, so a sunrise sentence starts first and the sunrise ends as soon as it plays: with a sentence the screen dims a moment later. The plugin waits the same half second and checks that the sunrise is still going, so a finger dismissing the screensaver is left to Kiosk Satellite.
+
 Taps are ignored while the intercom plays and for a moment after, so an announcement from Home Assistant cannot snooze the alarm.
 
-The microphone is open only while the alarm rings: not during sunrise, not while snoozed, never otherwise. The one exception is **Calibration mode**, which you turn on yourself and which turns itself off.
+The microphone is open only during an alarm's sunrise and while the alarm rings: not while snoozed, never otherwise. With **Tap to Snooze sunrise** off, or on Kiosk Satellite 2026.12.15 and older, it stays closed during the sunrise too. With **Tap to Snooze alarms** off, it stays closed while the alarm rings. The one exception is **Calibration mode**, which you turn on yourself and which turns itself off.
 
 ## Devices
 
@@ -50,18 +52,21 @@ All settings are in **Settings > Plugin Manager > Tap to Snooze** on the kiosk a
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| **Tap to Snooze** | On | Off, the microphone stays closed. Also a switch in Home Assistant |
-| **Confirm a snooze with** | Sound | Sound, Speech, Sound and speech, or Nothing |
-| **Sound** | Built-in sound | The built-in two-note chime or a file from the Kiosk Satellite sounds folder. Press Refresh after adding files |
+| **Tap to Snooze alarms** | On | A tap snoozes a ringing alarm. Also a switch in Home Assistant |
+| **Tap to Snooze sunrise** | On | A tap ends an alarm's sunrise; the alarm still rings at its time. Needs Kiosk Satellite 2026.12.16 or newer. Also a switch in Home Assistant |
+| **Confirm a snoozed alarm with** | Sound | Sound, Speech, Sound and speech, or Nothing |
+| **Alarm sentence** | empty | Said in the Alarms voice after a snooze. Empty says "Snoozing until {time}." in the speech language |
+| **Confirm an ended sunrise with** | Sound | Sound, Speech, Sound and speech, or Nothing |
+| **Sunrise sentence** | empty | Said in the Alarms voice when a tap ended the sunrise. Empty says "Sunrise ended. Alarm at {time}." in the speech language. `{time}` is the time the alarm rings, `{minutes}` the minutes until then |
+| **Sound** | Built-in sound | The built-in two-note chime or a file from the Kiosk Satellite sounds folder, for both. Press Refresh after adding files |
 | **Sound volume** | 25 % | Never louder than the alarm volume |
-| **Sentence** | empty | Said in the Alarms voice. Empty says "Snoozing until {time}." in the speech language |
-| **Speech language** | Automatic | Language of the default sentence, `{time}` and `{nth}`: German or English. Automatic follows the device and uses English for other languages |
+| **Speech language** | Automatic | Language of the default sentences, `{time}` and `{nth}`: German or English. Automatic follows the device and uses English for other languages |
 | **Speech volume** | 30 % | Never louder than the alarm volume |
 | **Confirm every snooze** | Off | Also confirm a snooze from the screen, a voice command or Home Assistant |
 | **Calibration mode** | Off | See below. Also a switch in Home Assistant |
 | **Show advanced settings** | Off | Shows the settings below |
 
-The sentence takes these placeholders:
+The alarm sentence takes these placeholders:
 
 | Placeholder | Becomes |
 | --- | --- |
@@ -98,7 +103,7 @@ Turn on **Calibration mode**, then tap the device the way you would to snooze. B
 - the last sound loud enough to matter, its level and how much its bass rose,
 - **Would snooze: yes** or **no** with the reason: too quiet, too little bass or too much treble.
 
-Calibration mode never snoozes anything, even while an alarm rings. It turns itself off after five minutes, or the time set under **Calibration ends after**.
+Calibration mode never snoozes anything and never ends a sunrise, even while an alarm rings. During a sunrise, **Last detection** says whether a tap would end it. It turns itself off after five minutes, or the time set under **Calibration ends after**.
 
 ## Home Assistant
 
@@ -106,9 +111,10 @@ With ESPHome and native entities turned on in Kiosk Satellite, the plugin adds:
 
 | Entity | What it shows |
 | --- | --- |
-| **Tap to Snooze** (switch) | Turn tap detection on or off, for example only on workdays. It stays available while off |
+| **Tap to Snooze alarms** (switch) | Turn snoozing by tap on or off, for example only on workdays. It stays available while off |
+| **Tap to Snooze sunrise** (switch) | Turn ending the sunrise by tap on or off |
 | **Calibration mode** (switch) | Turn Calibration mode on or off |
-| **Last detection** (text) | Such as "Tap at 06:10:12, snoozed" or "Sound at 06:10:15 rejected: too little bass" |
+| **Last detection** (text) | Such as "Tap at 06:10:12, snoozed", "Tap at 05:58:03, sunrise ended" or "Sound at 06:10:15 rejected: too little bass" |
 | **Snoozes of the current alarm** (sensor) | How often the alarm that is ringing or snoozed right now was snoozed, by tap or otherwise. 0 when no alarm is active |
 
 ## Privacy

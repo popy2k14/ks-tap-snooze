@@ -29,7 +29,8 @@ final class Texts {
     }
 
     static {
-        put("entity.enabled", "Tap to Snooze");
+        put("entity.enabled", "Tap to Snooze alarms");
+        put("entity.sunrise", "Tap to Snooze sunrise");
         put("entity.calibrate", "Calibration mode");
         put("entity.last", "Last detection");
         put("entity.ringSnoozes", "Snoozes of the current alarm");
@@ -52,7 +53,15 @@ final class Texts {
 
         put("status.off", "Off. The microphone stays closed.");
         put("status.waiting", "Ready (%s). The microphone opens only while an alarm rings.");
+        put("status.waitingBoth", "Ready (%s). The microphone opens only during an alarm's sunrise and while it rings.");
+        put("status.waitingSunrise", "Ready (%s). The microphone opens only during an alarm's sunrise.");
+        put("status.waitingNoSunrise",
+                "Ready (%s), but this Kiosk Satellite cannot end a sunrise from a plugin. The microphone stays closed.");
         put("status.listening", "Listening for a tap (%s).");
+        put("status.listeningSunrise", "Listening for a tap during the sunrise (%s).");
+        put("status.sunriseEnded", "Ended the sunrise at %s after a tap. The alarm still rings at its time.");
+        put("status.sunriseSoundFailed", "Ended the sunrise, but the sound did not play: %s");
+        put("status.sunriseSpeechFailed", "Ended the sunrise, but the confirmation was not spoken: %s");
         put("status.calibrating", "Calibration mode (%s): shows what would snooze, snoozes nothing. Turns off at %s.");
         put("status.micFailed", "Could not open the microphone: %s");
         put("status.micStopped", "The microphone stopped: %s");
@@ -64,6 +73,12 @@ final class Texts {
 
         put("last.snoozed", "Tap at %s, snoozed");
         put("last.would", "Tap at %s, would snooze (calibration mode)");
+        put("last.wouldOff", "Tap at %s, would not snooze: Tap to Snooze alarms is off (calibration mode)");
+        put("last.wouldSunrise", "Tap at %s, would end the sunrise (calibration mode)");
+        put("last.wouldSunriseOff", "Tap at %s, would leave the sunrise alone (calibration mode)");
+        put("last.sunriseEnded", "Tap at %s, sunrise ended");
+        put("last.sunriseGone", "Tap at %s ignored: the sunrise is over");
+        put("last.sunriseFailed", "Ending the sunrise failed at %s: %s");
         put("last.gone", "Tap at %s ignored: the alarm no longer rings");
         put("last.intercom", "Tap at %s ignored: an announcement plays");
         put("last.failed", "Snooze failed at %s: %s");
@@ -82,6 +97,7 @@ final class Texts {
         put("cal.no", "Would snooze: no (%s)");
 
         put("speech.default", "Snoozing until {time}.", "Schlummern bis {time}.");
+        put("speech.sunrise", "Sunrise ended. Alarm at {time}.", "Sonnenaufgang beendet. Wecker um {time}.");
         put("time.pattern", "H:mm", "H 'Uhr' mm");
         put("time.fullHour", "H:mm", "H 'Uhr'");
         put("ordinals", "First,Second,Third,Fourth,Fifth,Sixth,Seventh,Eighth,Ninth,Tenth",

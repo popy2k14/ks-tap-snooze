@@ -21,10 +21,12 @@ import me.jxl.kiosk.plugins.KioskPlugin;
 import me.jxl.kiosk.plugins.PluginHost;
 
 /**
- * Tap to Snooze: snoozes a ringing alarm when the device is tapped. It only ever snoozes.
+ * Tap to Snooze: snoozes a ringing alarm when the device is tapped, and ends an alarm's sunrise the same way. It only
+ * ever snoozes a ring or ends a sunrise, after which the alarm still rings at its time.
  *
- * The microphone is open only while alarm.state reports the phase "ringing" (docs/ks-api.md, "Alarms") or while
- * Calibration mode is on, which turns itself off after a few minutes. Audio never leaves the listener thread: every
+ * The microphone is open only while alarm.state reports the phase "ringing" (docs/ks-api.md, "Alarms"), during the
+ * phase "sunrise" when this Kiosk Satellite offers endAlarmSunrise, or while Calibration mode is on, which turns
+ * itself off after a few minutes. Audio never leaves the listener thread: every
  * 2.5 ms block becomes a few numbers in {@link BandMeter} and {@link TapDetector} and is dropped. Only those numbers
  * and the decisions made from them are published as plugin readings. Calibration mode is a dry run: it shows what
  * would snooze and snoozes nothing, even while an alarm rings.
@@ -39,6 +41,8 @@ public final class TapSnoozePlugin implements KioskPlugin {
     /** The speech follows the sound after this long, so the two do not overlap. */
     static final long SPEECH_AFTER_SOUND_MS = 1500;
     static final int MAX_SPEECH = 250;
+    /** The longest the sunrise waits for its spoken confirmation to start before it ends anyway. */
+    static final long SUNRISE_SPEECH_WAIT_MS = 6000;
     /**
      * An announcement from Home Assistant plays as intercom "listening"; its voice through the speaker made two false
      * snoozes on 2026-12-08, so taps are ignored while the intercom is busy and a moment after.
@@ -56,7 +60,10 @@ public final class TapSnoozePlugin implements KioskPlugin {
     /** One complete, immutable set of settings, swapped atomically by configure. */
     static final class Config {
         final Map<String, Object> values;
+        /** Tap to Snooze alarms: taps snooze a ringing alarm. */
         final boolean enabled;
+        /** Tap to Snooze sunrise: taps end an alarm's sunrise. */
+        final boolean sunrise;
         final boolean calibrate;
         final long calibrateMs;
         final String source;
@@ -74,6 +81,10 @@ public final class TapSnoozePlugin implements KioskPlugin {
         final String speechText;
         final double soundVolume;
         final double speechVolume;
+        /** How an ended sunrise is confirmed: the same modes, with its own sentence. */
+        final String sunriseMode;
+        /** As typed; empty means the default sunrise sentence in the speech language. */
+        final String sunriseText;
         final boolean confirmAnySnooze;
         final boolean tapLog;
         final boolean bassOnsets;
@@ -81,6 +92,7 @@ public final class TapSnoozePlugin implements KioskPlugin {
         Config(Map<String, Object> s) {
             values = Collections.unmodifiableMap(new HashMap<String, Object>(s));
             enabled = !Boolean.FALSE.equals(s.get("enabled"));
+            sunrise = !Boolean.FALSE.equals(s.get("sunrise"));
             calibrate = Boolean.TRUE.equals(s.get("calibrate"));
             calibrateMs = (long) (Math.max(1, number(s, "calibrateMinutes", 5)) * 60000);
             source = text(s, "audioSource", Microphone.SOURCES[0]);
@@ -93,6 +105,8 @@ public final class TapSnoozePlugin implements KioskPlugin {
             snoozeDelayMs = number(s, "snoozeDelayMs", 500);
             String mode = text(s, "confirmMode", MODE_SOUND);
             confirmMode = MODE_SPEECH.equals(mode) || MODE_BOTH.equals(mode) || MODE_OFF.equals(mode) ? mode : MODE_SOUND;
+            sunriseMode = mode(text(s, "confirmSunriseMode", MODE_SOUND));
+            sunriseText = text(s, "sunriseText", "").trim();
             String picked = text(s, "confirmationSound", SOUND_BUILT_IN).trim();
             sound = SOUND_BUILT_IN.equals(picked) ? ConfirmationPlayer.BUILT_IN : picked;
             speechText = text(s, "confirmationText", "").trim();
@@ -109,6 +123,18 @@ public final class TapSnoozePlugin implements KioskPlugin {
 
         boolean speech() {
             return MODE_SPEECH.equals(confirmMode) || MODE_BOTH.equals(confirmMode);
+        }
+
+        boolean sunriseSound() {
+            return MODE_SOUND.equals(sunriseMode) || MODE_BOTH.equals(sunriseMode);
+        }
+
+        boolean sunriseSpeech() {
+            return MODE_SPEECH.equals(sunriseMode) || MODE_BOTH.equals(sunriseMode);
+        }
+
+        private static String mode(String m) {
+            return MODE_SPEECH.equals(m) || MODE_BOTH.equals(m) || MODE_OFF.equals(m) ? m : MODE_SOUND;
         }
 
         private static String text(Map<String, Object> s, String key, String fallback) {
@@ -151,6 +177,12 @@ public final class TapSnoozePlugin implements KioskPlugin {
     private volatile String device;
     private volatile Thresholds thresholds = new Thresholds(config, null);
     private volatile String phase = "idle";
+    /** True once getHostApi lists endAlarmSunrise (Kiosk Satellite 2026.12.16 and later). */
+    private volatile boolean sunriseSupported;
+    /** True from a tap during the sunrise until the phase changes, so one sunrise is ended once. */
+    private boolean sunriseRequested;
+    /** Counts sunrises, so a delayed tap never reaches a later one. */
+    private int sunrises;
     private boolean phaseEventSeen;
     private Listener listener;
     private ScheduledExecutorService timer;
@@ -223,6 +255,7 @@ public final class TapSnoozePlugin implements KioskPlugin {
             }
         });
         readDevice();
+        readHostApi();
         scheduleCalibrationEnd(config);
         update();
     }
@@ -232,8 +265,8 @@ public final class TapSnoozePlugin implements KioskPlugin {
         Config previous = config;
         Config next = new Config(settings);
         apply(next);
-        if (previous.enabled != next.enabled || previous.calibrate != next.calibrate
-                || previous.tapLog != next.tapLog) publishEntities();
+        if (previous.enabled != next.enabled || previous.sunrise != next.sunrise
+                || previous.calibrate != next.calibrate || previous.tapLog != next.tapLog) publishEntities();
         if (!previous.profile.equals(next.profile)) publishChoices();
         if (previous.calibrate != next.calibrate || previous.calibrateMs != next.calibrateMs) scheduleCalibrationEnd(next);
         // A new source needs the microphone opened again. Thresholds apply to the running listener.
@@ -264,6 +297,8 @@ public final class TapSnoozePlugin implements KioskPlugin {
             intercom = next;
         } else if ("switch.enabled".equals(event) && payload.get("on") instanceof Boolean) {
             change("enabled", (Boolean) payload.get("on"));
+        } else if ("switch.sunrise".equals(event) && payload.get("on") instanceof Boolean) {
+            change("sunrise", (Boolean) payload.get("on"));
         } else if ("switch.calibrate".equals(event) && payload.get("on") instanceof Boolean) {
             change("calibrate", (Boolean) payload.get("on"));
         } else if ("settings.choices".equals(event)) {
@@ -303,6 +338,30 @@ public final class TapSnoozePlugin implements KioskPlugin {
         return thresholds;
     }
 
+    boolean sunriseSupported() {
+        return sunriseSupported;
+    }
+
+    /**
+     * Asks Kiosk Satellite which commands it offers. Older releases (2026.12.15 and before) have no endAlarmSunrise:
+     * there the microphone stays closed during a sunrise, exactly as before.
+     */
+    private void readHostApi() {
+        PluginHost h = host;
+        if (h == null) return;
+        try {
+            h.executeCommand("getHostApi", Collections.<String, Object>emptyMap(), (ok, data, error) -> {
+                Object commands = ok && data instanceof Map ? ((Map<?, ?>) data).get("commands") : null;
+                synchronized (TapSnoozePlugin.this) {
+                    sunriseSupported = commands instanceof List && ((List<?>) commands).contains("endAlarmSunrise");
+                    update();
+                }
+            });
+        } catch (RuntimeException ignored) {
+            // Without the list, the sunrise is left alone.
+        }
+    }
+
     private void readDevice() {
         PluginHost h = host;
         if (h == null) return;
@@ -326,6 +385,7 @@ public final class TapSnoozePlugin implements KioskPlugin {
         String next = p instanceof String ? (String) p : "idle";
         Object at = state.get("at");
         if ("ringing".equals(next) && !"ringing".equals(phase)) rings++;
+        if ("sunrise".equals(next) && !"sunrise".equals(phase)) sunrises++;
         boolean snoozedNow = "ringing".equals(phase) && "snoozed".equals(next);
         boolean ours = snoozeSent;
         phase = next;
@@ -333,6 +393,7 @@ public final class TapSnoozePlugin implements KioskPlugin {
             snoozeRequested = false;
             snoozeSent = false;
         }
+        if (!"sunrise".equals(phase)) sunriseRequested = false;
         if ("ringing".equals(next) || "snoozed".equals(next)) {
             // KS keeps "at" through the snoozes of one ring, so a new value is a new ring.
             String a = at instanceof String ? (String) at : "";
@@ -404,8 +465,10 @@ public final class TapSnoozePlugin implements KioskPlugin {
             profileLabels[i + 1] = t.t("profile." + Profile.ALL[i].id);
         }
         try {
-            h.setSettingChoices("confirmMode", new String[] {MODE_SOUND, MODE_SPEECH, MODE_BOTH, MODE_OFF},
-                    new String[] {t.t("choice.sound"), t.t("choice.speech"), t.t("choice.both"), t.t("choice.off")});
+            String[] modes = {MODE_SOUND, MODE_SPEECH, MODE_BOTH, MODE_OFF};
+            String[] modeLabels = {t.t("choice.sound"), t.t("choice.speech"), t.t("choice.both"), t.t("choice.off")};
+            h.setSettingChoices("confirmMode", modes, modeLabels);
+            h.setSettingChoices("confirmSunriseMode", modes, modeLabels);
             h.setSettingChoices("confirmationSound", soundIds, soundLabels);
             h.setSettingChoices("profile", profileIds, profileLabels);
             h.setSettingChoices("speechLanguage", new String[] {Texts.AUTO, "de", "en"},
@@ -436,14 +499,24 @@ public final class TapSnoozePlugin implements KioskPlugin {
         }, c.calibrateMs, TimeUnit.MILLISECONDS);
     }
 
-    /** True while the microphone may be open: hard rule, ringing only, or explicit calibration. */
-    static boolean micAllowed(Config c, String phase) {
-        return c.enabled && (c.calibrate || "ringing".equals(phase));
+    /**
+     * True while the microphone may be open: hard rule, a ringing alarm with Tap to Snooze alarms on, a sunrise with
+     * Tap to Snooze sunrise on when Kiosk Satellite can end it, or explicit calibration.
+     */
+    static boolean micAllowed(Config c, String phase, boolean sunriseSupported) {
+        if (!c.enabled && !c.sunrise) return false;
+        if (c.calibrate) return true;
+        if ("ringing".equals(phase)) return c.enabled;
+        return "sunrise".equals(phase) && c.sunrise && sunriseSupported;
+    }
+
+    boolean anyOn(Config c) {
+        return c.enabled || c.sunrise;
     }
 
     /** Open or close the microphone to match the current state, and say so in the status. */
     private synchronized void update() {
-        boolean listen = host != null && micAllowed(config, phase);
+        boolean listen = host != null && micAllowed(config, phase, sunriseSupported);
         if (listen && listener == null) {
             listener = new Listener(config.source);
             listener.start();
@@ -451,15 +524,26 @@ public final class TapSnoozePlugin implements KioskPlugin {
             stopListening();
         }
         if (!listen) {
-            status(config.enabled ? texts.t("status.waiting", profileName()) : texts.t("status.off"), false);
+            status(anyOn(config) ? texts.t(waitingKey(), profileName()) : texts.t("status.off"), false);
         } else {
             status(statusListening(), false);
         }
         if (!config.calibrate) publishText("calibration", "entity.calibration", texts.t("cal.off"));
     }
 
+    /** Says when the microphone opens with the switches as they are. */
+    private String waitingKey() {
+        boolean sunrise = config.sunrise && sunriseSupported;
+        if (config.enabled && sunrise) return "status.waitingBoth";
+        if (sunrise) return "status.waitingSunrise";
+        if (config.enabled) return "status.waiting";
+        return "status.waitingNoSunrise";
+    }
+
     private String statusListening() {
-        if (!config.calibrate) return texts.t("status.listening", profileName());
+        if (!config.calibrate) {
+            return texts.t("sunrise".equals(phase) ? "status.listeningSunrise" : "status.listening", profileName());
+        }
         Calendar c = Calendar.getInstance();
         c.setTimeInMillis(calibrationEndsAt);
         String end = String.format(Locale.ROOT, "%02d:%02d", c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE));
@@ -488,17 +572,21 @@ public final class TapSnoozePlugin implements KioskPlugin {
      * tap, and when that finger presses Stop, KS should get to stop the alarm before the plugin snoozes it.
      */
     private synchronized void onTap() {
-        if (host == null || !config.enabled) return;
+        if (host == null || !anyOn(config)) return;
         final String heard = clock();
         if (intercomMasking()) {
             last("last.intercom", heard);
             return;
         }
-        if (config.calibrate) {
-            last("last.would", heard);
+        if ("sunrise".equals(phase)) {
+            onSunriseTap(heard);
             return;
         }
-        if (!"ringing".equals(phase) || snoozeRequested) return;
+        if (config.calibrate) {
+            last(config.enabled ? "last.would" : "last.wouldOff", heard);
+            return;
+        }
+        if (!config.enabled || !"ringing".equals(phase) || snoozeRequested) return;
         snoozeRequested = true;
         final int ring = rings;
         long delay = Math.max(0, Math.round(config.snoozeDelayMs));
@@ -512,6 +600,164 @@ public final class TapSnoozePlugin implements KioskPlugin {
         } catch (RuntimeException e) {
             // The timer is shut down: the plugin is stopping.
             snoozeRequested = false;
+        }
+    }
+
+    /**
+     * A tap during the sunrise ends it after the same delay as a snooze, so a finger that dismisses the screensaver
+     * (which ends the sunrise as well) is left to Kiosk Satellite. The alarm still rings at its time.
+     */
+    private void onSunriseTap(final String heard) {
+        if (!config.sunrise || !sunriseSupported) {
+            if (config.calibrate) last("last.wouldSunriseOff", heard);
+            return;
+        }
+        if (config.calibrate) {
+            last("last.wouldSunrise", heard);
+            return;
+        }
+        if (sunriseRequested) return;
+        sunriseRequested = true;
+        final int sunrise = sunrises;
+        long delay = Math.max(0, Math.round(config.snoozeDelayMs));
+        try {
+            timer.schedule(new Runnable() {
+                @Override
+                public void run() {
+                    checkAndEndSunrise(sunrise, heard);
+                }
+            }, delay, TimeUnit.MILLISECONDS);
+        } catch (RuntimeException e) {
+            sunriseRequested = false;
+        }
+    }
+
+    private void checkAndEndSunrise(final int sunrise, final String heard) {
+        PluginHost h = host;
+        if (h == null) return;
+        try {
+            h.executeCommand("getAlarmState", Collections.<String, Object>emptyMap(), (ok, data, error) -> {
+                Object p = ok && data instanceof Map ? ((Map<?, ?>) data).get("phase") : null;
+                Object at = ok && data instanceof Map ? ((Map<?, ?>) data).get("at") : null;
+                endSunriseIfGoing(sunrise, heard, p instanceof String ? (String) p : null,
+                        at instanceof String ? (String) at : null);
+            });
+        } catch (RuntimeException e) {
+            endSunriseIfGoing(sunrise, heard, null, null);
+        }
+    }
+
+    /**
+     * Ends a sunrise that is still going. KS speaks only while an alarm is going, and an ended sunrise is not one, so
+     * a spoken confirmation starts first (after the sound, if any) and the sunrise ends once it plays. The words go
+     * on after the end. Without speech the sunrise ends at once and the sound follows.
+     */
+    private synchronized void endSunriseIfGoing(int sunrise, final String heard, String current, final String ringAt) {
+        PluginHost h = host;
+        if (h == null) return;
+        String now = current != null ? current : phase;
+        if (sunrise != sunrises || !"sunrise".equals(now)) {
+            last("last.sunriseGone", heard);
+            return;
+        }
+        if (config.calibrate) {
+            last("last.wouldSunrise", heard);
+            return;
+        }
+        if (!config.sunrise) return;
+        final Config c = config;
+        if (!c.sunriseSpeech()) {
+            endSunrise(sunrise, heard, c.sunriseSound());
+            return;
+        }
+        if (c.sunriseSound()) playSoundLater(c, 0, "status.sunriseSoundFailed");
+        final java.util.concurrent.atomic.AtomicBoolean done = new java.util.concurrent.atomic.AtomicBoolean();
+        final Runnable end = new Runnable() {
+            @Override
+            public void run() {
+                if (done.compareAndSet(false, true)) endSunrise(sunrise, heard, false);
+            }
+        };
+        try {
+            timer.schedule(new Runnable() {
+                @Override
+                public void run() {
+                    saySunrise(c, ringAt, end);
+                }
+            }, c.sunriseSound() ? SPEECH_AFTER_SOUND_MS : 0, TimeUnit.MILLISECONDS);
+            // Home Assistant may be slow or gone: the sunrise ends regardless.
+            timer.schedule(end, SUNRISE_SPEECH_WAIT_MS + (c.sunriseSound() ? SPEECH_AFTER_SOUND_MS : 0),
+                    TimeUnit.MILLISECONDS);
+        } catch (RuntimeException e) {
+            end.run();
+        }
+    }
+
+    /** Says the sunrise sentence, then runs end whether it played or not. */
+    private void saySunrise(Config c, String ringAt, final Runnable end) {
+        PluginHost h = host;
+        if (h == null) return;
+        Texts t = speech;
+        String template = c.sunriseText.isEmpty() ? t.t("speech.sunrise") : c.sunriseText;
+        String text = speech(t, template, ringAt, System.currentTimeMillis(), 0);
+        if (text.isEmpty()) {
+            end.run();
+            return;
+        }
+        Map<String, Object> args = new HashMap<String, Object>();
+        args.put("text", text);
+        args.put("percent", String.valueOf(Math.round(c.speechVolume)));
+        try {
+            h.executeCommand("sayAlarm", args, (said, d, sayError) -> {
+                if (!said) status(texts.t("status.sunriseSpeechFailed", sayError), true);
+                end.run();
+            });
+        } catch (RuntimeException e) {
+            end.run();
+        }
+    }
+
+    private synchronized void endSunrise(final int sunrise, final String heard, final boolean soundAfter) {
+        PluginHost h = host;
+        if (h == null) return;
+        try {
+            h.executeCommand("endAlarmSunrise", Collections.<String, Object>emptyMap(), (ok, data, error) -> {
+                synchronized (TapSnoozePlugin.this) {
+                    if (ok) {
+                        last("last.sunriseEnded", heard);
+                        status(texts.t("status.sunriseEnded", heard), false);
+                        if (soundAfter) playSoundLater(config, CONFIRM_AFTER_SNOOZE_MS, "status.sunriseSoundFailed");
+                    } else if ("no sunrise is going".equals(error)) {
+                        last("last.sunriseGone", heard);
+                    } else {
+                        // An older Kiosk Satellite: leave the sunrise alone from now on, as before this feature.
+                        if (error != null && error.contains("not available")) sunriseSupported = false;
+                        if (sunrise == sunrises) sunriseRequested = false;
+                        last("last.sunriseFailed", heard, error);
+                        update();
+                    }
+                }
+            });
+        } catch (RuntimeException e) {
+            if (sunrise == sunrises) sunriseRequested = false;
+            last("last.sunriseFailed", heard, e.getMessage());
+        }
+    }
+
+    /** Plays the confirmation sound off the plugin lock, since preparing a sound file reads storage. */
+    private void playSoundLater(final Config c, long delayMs, final String failedKey) {
+        ScheduledExecutorService t = timer;
+        if (t == null) return;
+        try {
+            t.schedule(new Runnable() {
+                @Override
+                public void run() {
+                    String error = confirmations.create().play(c.sound, c.soundVolume / 100);
+                    if (error != null) status(texts.t(failedKey, error), true);
+                }
+            }, delayMs, TimeUnit.MILLISECONDS);
+        } catch (RuntimeException ignored) {
+            // The plugin is stopping.
         }
     }
 
@@ -680,6 +926,7 @@ public final class TapSnoozePlugin implements KioskPlugin {
         Texts t = texts;
         try {
             h.publishSwitch("enabled", t.t("entity.enabled"), config.enabled);
+            h.publishSwitch("sunrise", t.t("entity.sunrise"), config.sunrise);
             h.publishSwitch("calibrate", t.t("entity.calibrate"), config.calibrate);
         } catch (RuntimeException e) {
             status(e.getMessage(), true);

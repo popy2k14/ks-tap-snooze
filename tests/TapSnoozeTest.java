@@ -20,7 +20,11 @@ public final class TapSnoozeTest {
         final List<String> results = new CopyOnWriteArrayList<>();
         volatile String alarmPhase = "idle";
         volatile String snoozedUntil;
+        volatile String alarmAt;
         volatile String device = "cronos";
+        /** Kiosk Satellite 2026.12.16 and later list endAlarmSunrise; older ones refuse it. */
+        volatile boolean listsSunrise;
+        volatile boolean sunriseWorks = true;
 
         public void executeCommand(String command, Map<String, Object> arguments, CommandCallback callback) {
             commands.add(command);
@@ -28,7 +32,21 @@ public final class TapSnoozeTest {
                 Map<String, Object> state = new HashMap<>();
                 state.put("phase", alarmPhase);
                 state.put("snoozedUntil", snoozedUntil);
+                state.put("at", alarmAt);
                 callback.onResult(true, state, null);
+            } else if ("getHostApi".equals(command)) {
+                List<String> names = new ArrayList<>(Arrays.asList("getHostApi", "getAlarmState", "snoozeAlarm", "sayAlarm"));
+                if (listsSunrise) names.add("endAlarmSunrise");
+                callback.onResult(true, Collections.singletonMap("commands", names), null);
+            } else if ("endAlarmSunrise".equals(command)) {
+                if (!listsSunrise || !sunriseWorks) {
+                    callback.onResult(false, null, "Command is not available through this plugin session");
+                } else if (!"sunrise".equals(alarmPhase)) {
+                    callback.onResult(false, null, "no sunrise is going");
+                } else {
+                    alarmPhase = "idle";
+                    callback.onResult(true, null, null);
+                }
             } else if ("getDeviceInfo".equals(command)) {
                 callback.onResult(true, Collections.singletonMap("device", device), null);
             } else {
@@ -111,6 +129,10 @@ public final class TapSnoozeTest {
         detectorHearsTapsThroughAlarm();
         bassOnsetsHearLightTapsThroughAlarm();
         tapSnoozesRingingAlarmOnce();
+        tapEndsSunrise();
+        sunriseSpeechStartsBeforeTheEnd();
+        sunriseFollowsItsSwitch();
+        sunriseLeftAloneOnOlderKiosk();
         calibrationNeverSnoozes();
         stoppedDuringDelayIsLeftAlone();
         calibrationDuringDelayNeverSnoozes();
@@ -409,6 +431,115 @@ public final class TapSnoozeTest {
         Mic.taps.set(1);
         waitFor(() -> Collections.frequency(host.commands, "snoozeAlarm") == 2, "the next ring can be snoozed again");
         p.stop();
+        Mic.taps.set(0);
+    }
+
+    static Host newKiosk() {
+        Host host = new Host();
+        host.listsSunrise = true;
+        return host;
+    }
+
+    /** A tap during the sunrise ends it once, confirmed with the sound only; the ring that follows snoozes as usual. */
+    static void tapEndsSunrise() throws Exception {
+        Confirm.played.clear();
+        Host host = newKiosk();
+        TapSnoozePlugin p = plugin();
+        p.start(host, settings("snoozeDelayMs", 50, "confirmMode", "both", "confirmAnySnooze", true));
+        check(p.sunriseSupported(), "reads endAlarmSunrise from getHostApi");
+        phase(p, host, "sunrise");
+        waitFor(() -> Mic.open.get() == 1, "mic opens during the sunrise");
+        Mic.taps.set(3);
+        waitFor(() -> host.commands.contains("endAlarmSunrise"), "a tap ends the sunrise");
+        waitFor(() -> Mic.taps.get() == 0, "all taps played");
+        Thread.sleep(100);
+        check(Collections.frequency(host.commands, "endAlarmSunrise") == 1, "one sunrise is ended once: " + host.commands);
+        check(!host.commands.contains("snoozeAlarm"), "a sunrise is never snoozed");
+        check(host.texts.getOrDefault("last_detection", "").endsWith("sunrise ended"), "shown: " + host.texts);
+        waitFor(() -> !Confirm.played.isEmpty(), "the sound confirms");
+        Thread.sleep(TapSnoozePlugin.SPEECH_AFTER_SOUND_MS + 200);
+        check(Confirm.played.size() == 1 && host.said.isEmpty(), "sound only, no speech: " + Confirm.played + host.said);
+        phase(p, host, "idle");
+        check(Mic.open.get() == 0, "mic closes after the sunrise");
+        phase(p, host, "ringing");
+        waitFor(() -> Mic.open.get() == 1, "mic opens when the alarm rings");
+        Mic.taps.set(1);
+        waitFor(() -> host.commands.contains("snoozeAlarm"), "the ring snoozes as usual");
+        p.stop();
+        Mic.taps.set(0);
+    }
+
+    /** KS speaks only while an alarm is going, so the sunrise sentence starts before the sunrise ends. */
+    static void sunriseSpeechStartsBeforeTheEnd() throws Exception {
+        Confirm.played.clear();
+        Host host = newKiosk();
+        host.alarmAt = isoIn(10 * 60000 + 20000);
+        TapSnoozePlugin p = plugin();
+        p.start(host, settings("snoozeDelayMs", 50, "confirmMode", "off", "confirmSunriseMode", "both",
+                "speechLanguage", "en", "confirmationSpeechVolume", 40));
+        phase(p, host, "sunrise");
+        waitFor(() -> Mic.open.get() == 1, "mic opens during the sunrise");
+        Mic.taps.set(1);
+        waitFor(() -> host.commands.contains("endAlarmSunrise"), "the sunrise ends after the speech");
+        check(host.commands.indexOf("sayAlarm") >= 0
+                && host.commands.indexOf("sayAlarm") < host.commands.indexOf("endAlarmSunrise"), "speech first: " + host.commands);
+        String text = (String) host.said.get(0).get("text");
+        check(text.startsWith("Sunrise ended. Alarm at ") && text.endsWith("."), "the sunrise sentence: " + text);
+        check(text.matches(".* \\d{1,2}:\\d{2}\\."), "ring time filled in: " + text);
+        check(Confirm.played.size() == 1, "and the sound: " + Confirm.played);
+        check(TapSnoozePlugin.speech(Texts.of("de"), "Sonnenaufgang beendet. Wecker um {time}.", "2026-12-14T05:30:00Z",
+                0, 0).startsWith("Sonnenaufgang beendet. Wecker um "), "German default form");
+        p.stop();
+        Mic.taps.set(0);
+    }
+
+    /** Tap to Snooze sunrise and Tap to Snooze alarms work on their own. */
+    static void sunriseFollowsItsSwitch() throws Exception {
+        Host host = newKiosk();
+        TapSnoozePlugin p = plugin();
+        p.start(host, settings("sunrise", false));
+        phase(p, host, "sunrise");
+        Thread.sleep(50);
+        check(!p.listening(), "sunrise off keeps the mic closed during the sunrise");
+        phase(p, host, "ringing");
+        waitFor(() -> Mic.open.get() == 1, "alarms still on");
+        phase(p, host, "idle");
+        p.onEvent("switch.sunrise", Collections.<String, Object>singletonMap("on", true));
+        check(host.updates.contains(Collections.singletonMap("sunrise", true)), "the switch saves the setting");
+        p.onEvent("switch.enabled", Collections.<String, Object>singletonMap("on", false));
+        phase(p, host, "sunrise");
+        waitFor(() -> Mic.open.get() == 1, "sunrise alone opens the mic during the sunrise");
+        phase(p, host, "ringing");
+        Thread.sleep(50);
+        check(!p.listening() && Mic.open.get() == 0, "alarms off keeps the mic closed while ringing");
+        check(host.names.get("switch.enabled").equals("Tap to Snooze alarms")
+                && host.names.get("switch.sunrise").equals("Tap to Snooze sunrise"), "switch names: " + host.names);
+        p.stop();
+    }
+
+    /** Kiosk Satellite 2026.12.15 and older: nothing changes, and a refused call closes the mic for good. */
+    static void sunriseLeftAloneOnOlderKiosk() throws Exception {
+        Host old = new Host();
+        TapSnoozePlugin p = plugin();
+        p.start(old, settings());
+        phase(p, old, "sunrise");
+        Thread.sleep(50);
+        check(!p.sunriseSupported() && !p.listening(), "old kiosk: mic closed during the sunrise");
+        check(old.lastStatus().contains("opens only while an alarm rings"), "status as before: " + old.lastStatus());
+        p.stop();
+
+        Host refusing = newKiosk();
+        refusing.sunriseWorks = false;
+        TapSnoozePlugin q = plugin();
+        q.start(refusing, settings("snoozeDelayMs", 50));
+        phase(q, refusing, "sunrise");
+        waitFor(() -> Mic.open.get() == 1, "mic opens during the sunrise");
+        Mic.taps.set(1);
+        waitFor(() -> refusing.commands.contains("endAlarmSunrise"), "tries to end the sunrise");
+        waitFor(() -> Mic.open.get() == 0, "a refused call closes the mic");
+        check(!q.sunriseSupported(), "and leaves later sunrises alone");
+        check(!refusing.commands.contains("snoozeAlarm"), "nothing snoozed");
+        q.stop();
         Mic.taps.set(0);
     }
 
