@@ -3,18 +3,19 @@
   "apiVersion": 1,
   "id": "ks-tap-snooze",
   "name": "Tap to Snooze",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "minAndroidSdk": 24,
-  "minAppVersion": "2026.11.31",
+  "minAppVersion": "2026.12.28",
   "entryClass": "ks.tapsnooze.TapSnoozePlugin",
-  "description": "Snoozes a ringing Kiosk Satellite alarm when you tap or slap the top of the device, like Tap to Snooze on Echo devices. A tap during an alarm's sunrise ends the sunrise and the alarm still rings at its time. It never stops an alarm. The microphone is open only during an alarm's sunrise, while it rings or while Calibration mode is on. Audio is measured on the device and never stored or sent.",
+  "description": "Snoozes a ringing Kiosk Satellite alarm when you tap or slap the top of the device, like Tap to Snooze on Echo devices. A tap during an alarm's sunrise ends the sunrise and the alarm still rings at its time. It never stops an alarm. It listens through Kiosk Satellite's echo-cancelled microphone, which takes the alarm out of what it hears, and only during an alarm's sunrise, while it rings or while Calibration mode is on. Audio is measured on the device and never stored or sent.",
   "author": "popy2k14",
   "license": "Apache-2.0",
   "icon": "icon.png",
   "capabilities": [
     "entities",
     "host.read",
-    "host.control"
+    "host.control",
+    "microphone"
   ],
   "headless": true,
   "settings": [
@@ -32,7 +33,7 @@
       "title": "Tap to Snooze sunrise",
       "default": true,
       "group": "General",
-      "description": "Tap the device during an alarm's sunrise to end the sunrise. The screen goes back to its brightness and the alarm still rings at its time. Needs Kiosk Satellite 2026.12.16 or later; on older versions the microphone stays closed during the sunrise. With both switches off, the microphone stays closed."
+      "description": "Tap the device during an alarm's sunrise to end the sunrise. The screen goes back to its brightness and the alarm still rings at its time. With both switches off, the microphone stays closed."
     },
     {
       "key": "confirmMode",
@@ -179,7 +180,7 @@
         "key": "showAdvanced",
         "equals": true
       },
-      "description": "0 uses the profile. Lower values hear softer taps and more false ones."
+      "description": "0 uses the profile, which has its own value for the echo-cancelled microphone. Lower values hear softer taps and more false ones."
     },
     {
       "key": "tapJumpDb",
@@ -274,9 +275,21 @@
       "description": "Calibration mode turns itself off after this long."
     },
     {
+      "key": "ksStream",
+      "type": "boolean",
+      "title": "Echo-cancelled microphone",
+      "default": true,
+      "group": "Advanced",
+      "visibleWhen": {
+        "key": "showAdvanced",
+        "equals": true
+      },
+      "description": "Listens through Kiosk Satellite's own microphone stream, with its echo cancellation taking the alarm out, so lighter taps count. While that stream is paused (microphone muted, Battery Saver), the plugin uses the Android microphone instead."
+    },
+    {
       "key": "audioSource",
       "type": "select",
-      "title": "Audio source",
+      "title": "Android audio source",
       "default": "Microphone",
       "options": [
         "Microphone",
@@ -289,7 +302,7 @@
         "key": "showAdvanced",
         "equals": true
       },
-      "description": "The Android source the microphone opens with. Microphone works on Echo Show devices."
+      "description": "The Android source used when the echo-cancelled microphone is off or paused. Microphone works on Echo Show devices."
     },
     {
       "key": "tapLog",

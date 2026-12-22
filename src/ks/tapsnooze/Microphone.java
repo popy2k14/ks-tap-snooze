@@ -20,4 +20,9 @@ interface Microphone {
     interface Factory {
         Microphone create();
     }
+
+    /** Kiosk Satellite's own microphone stream, which needs the plugin's host. */
+    interface StreamFactory {
+        Microphone create(me.jxl.kiosk.plugins.PluginHost host);
+    }
 }

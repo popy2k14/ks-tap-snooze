@@ -33,6 +33,8 @@ import me.jxl.kiosk.plugins.PluginHost;
  */
 public final class TapSnoozePlugin implements KioskPlugin {
     private static final long STATUS_INTERVAL_MS = 1000;
+    /** The stream counts as paused after this long without audio, its first second of settling included. */
+    static final long STREAM_STALL_MS = 3000;
     /** Onset lines are about 55 characters, so eight fit the 512 character limit of a reading. */
     private static final int TAP_LOG_LINES = 8;
     /** Onsets this far below the level threshold are too quiet to mention anywhere. */
@@ -67,6 +69,8 @@ public final class TapSnoozePlugin implements KioskPlugin {
         final boolean calibrate;
         final long calibrateMs;
         final String source;
+        /** Kiosk Satellite's echo-cancelled microphone stream first, the Android microphone as fallback. */
+        final boolean stream;
         final String language;
         final String profile;
         final double minLevelDb;
@@ -96,6 +100,7 @@ public final class TapSnoozePlugin implements KioskPlugin {
             calibrate = Boolean.TRUE.equals(s.get("calibrate"));
             calibrateMs = (long) (Math.max(1, number(s, "calibrateMinutes", 5)) * 60000);
             source = text(s, "audioSource", Microphone.SOURCES[0]);
+            stream = !Boolean.FALSE.equals(s.get("ksStream"));
             language = text(s, "speechLanguage", Texts.AUTO);
             profile = text(s, "profile", Profile.AUTO);
             minLevelDb = number(s, "tapMinLevelDb", 0);
@@ -155,18 +160,30 @@ public final class TapSnoozePlugin implements KioskPlugin {
         final double jumpDb;
         final double bassRiseDb;
         final double bassBalanceDb;
+        /** For Kiosk Satellite's microphone stream rather than the Android microphone. */
+        final boolean stream;
 
         Thresholds(Config c, String device) {
+            this(c, device, false);
+        }
+
+        Thresholds(Config c, String device, boolean stream) {
             profile = Profile.choose(c.profile, device);
-            minLevelDb = Profile.pick(c.minLevelDb, profile.minLevelDb);
-            jumpDb = Profile.pick(c.jumpDb, profile.jumpDb);
-            bassRiseDb = Profile.pick(c.bassRiseDb, profile.bassRiseDb);
-            bassBalanceDb = Profile.pick(c.bassBalanceDb, profile.bassBalanceDb);
+            this.stream = stream;
+            minLevelDb = Profile.pick(c.minLevelDb, stream ? profile.streamMinLevelDb : profile.minLevelDb);
+            jumpDb = Profile.pick(c.jumpDb, stream ? profile.streamJumpDb : profile.jumpDb);
+            bassRiseDb = Profile.pick(c.bassRiseDb, stream ? profile.streamBassRiseDb : profile.bassRiseDb);
+            bassBalanceDb = Profile.pick(c.bassBalanceDb, stream ? profile.streamBassBalanceDb : profile.bassBalanceDb);
         }
     }
 
     private final Microphone.Factory microphones;
+    private final Microphone.StreamFactory streams;
     private final ConfirmationPlayer.Factory confirmations;
+    /** Whether the open microphone is Kiosk Satellite's stream; picks the thresholds. */
+    private volatile boolean streamActive;
+    /** What the open microphone is, for the status: null while closed. */
+    private volatile String sourceLabel;
     private volatile PluginHost host;
     private volatile Config config = new Config(Collections.<String, Object>emptyMap());
     /** Everything shown is English: KS shows a plugin's settings page as written, so the rest matches it. */
@@ -209,6 +226,11 @@ public final class TapSnoozePlugin implements KioskPlugin {
             public Microphone create() {
                 return new AndroidMicrophone();
             }
+        }, new Microphone.StreamFactory() {
+            @Override
+            public Microphone create(PluginHost host) {
+                return new KsMicrophone(host);
+            }
         }, new ConfirmationPlayer.Factory() {
             @Override
             public ConfirmationPlayer create() {
@@ -217,8 +239,10 @@ public final class TapSnoozePlugin implements KioskPlugin {
         });
     }
 
-    TapSnoozePlugin(Microphone.Factory microphones, ConfirmationPlayer.Factory confirmations) {
+    TapSnoozePlugin(Microphone.Factory microphones, Microphone.StreamFactory streams,
+            ConfirmationPlayer.Factory confirmations) {
         this.microphones = microphones;
+        this.streams = streams;
         this.confirmations = confirmations;
     }
 
@@ -270,14 +294,16 @@ public final class TapSnoozePlugin implements KioskPlugin {
         if (!previous.profile.equals(next.profile)) publishChoices();
         if (previous.calibrate != next.calibrate || previous.calibrateMs != next.calibrateMs) scheduleCalibrationEnd(next);
         // A new source needs the microphone opened again. Thresholds apply to the running listener.
-        if (listener != null && !next.source.equals(previous.source)) stopListening();
+        if (listener != null && (!next.source.equals(previous.source) || next.stream != previous.stream)) {
+            stopListening();
+        }
         update();
     }
 
     private void apply(Config c) {
         config = c;
         speech = Texts.of(c.language);
-        thresholds = new Thresholds(c, device);
+        thresholds = new Thresholds(c, device, streamActive);
     }
 
     @Override
@@ -542,12 +568,27 @@ public final class TapSnoozePlugin implements KioskPlugin {
 
     private String statusListening() {
         if (!config.calibrate) {
-            return texts.t("sunrise".equals(phase) ? "status.listeningSunrise" : "status.listening", profileName());
+            return texts.t("sunrise".equals(phase) ? "status.listeningSunrise" : "status.listening", listeningName());
         }
         Calendar c = Calendar.getInstance();
         c.setTimeInMillis(calibrationEndsAt);
         String end = String.format(Locale.ROOT, "%02d:%02d", c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE));
-        return texts.t("status.calibrating", profileName(), end);
+        return texts.t("status.calibrating", listeningName(), end);
+    }
+
+    /** The profile and, once the microphone is open, which one: "Echo Show 5 (2nd gen), echo-cancelled stream". */
+    private String listeningName() {
+        String s = sourceLabel;
+        return s == null ? profileName() : profileName() + ", " + s;
+    }
+
+    /** Called by the listener when it opened a microphone or fell back to another one. */
+    private synchronized void opened(Listener l, boolean stream, String label) {
+        if (listener != l) return;
+        streamActive = stream;
+        sourceLabel = label;
+        apply(config);
+        status(statusListening(), false);
     }
 
     String profileName() {
@@ -917,6 +958,7 @@ public final class TapSnoozePlugin implements KioskPlugin {
     private synchronized void stopListening() {
         Listener l = listener;
         listener = null;
+        sourceLabel = null;
         if (l != null) l.shutdown();
     }
 
@@ -1070,22 +1112,63 @@ public final class TapSnoozePlugin implements KioskPlugin {
         @Override
         public void run() {
             // This thread runs inside the Kiosk Satellite process, so anything escaping it would take the app down.
-            Microphone mic = microphones.create();
+            Microphone mic = null;
             try {
+                PluginHost h = host;
+                if (config.stream && h != null) {
+                    Microphone ks = streams.create(h);
+                    String error = ks.open(source);
+                    if (error == null) {
+                        mic = ks;
+                        opened(this, true, texts.t("source.stream"));
+                        long started = System.nanoTime();
+                        boolean stalled = listen(mic, true);
+                        long seconds = (System.nanoTime() - started) / 1000000000L;
+                        if (ks instanceof KsMicrophone) logStream((KsMicrophone) ks, seconds, stalled);
+                        mic.close();
+                        mic = null;
+                        if (!stalled || stopping) return;
+                        opened(this, false, texts.t("source.fallback"));
+                    } else {
+                        ks.close();
+                        opened(this, false, texts.t("source.fallback"));
+                    }
+                } else {
+                    opened(this, false, texts.t("source.android"));
+                }
+                mic = microphones.create();
                 String error = mic.open(source);
                 if (error != null) {
                     status(texts.t("status.micFailed", source + ": " + error), true);
                     return;
                 }
-                listen(mic);
+                listen(mic, false);
             } catch (Throwable t) {
                 if (!stopping) status(texts.t("status.micStopped", String.valueOf(t)), true);
             } finally {
-                mic.close();
+                if (mic != null) mic.close();
             }
         }
 
-        private void listen(Microphone mic) {
+        /** Notes in the Kiosk Satellite log how the stream went: numbers only. */
+        private void logStream(KsMicrophone ks, long seconds, boolean stalled) {
+            PluginHost h = host;
+            if (h == null) return;
+            String closed = ks.closedReason();
+            try {
+                h.log("stream " + seconds + " s, " + ks.gaps() + " missing frames"
+                        + (stalled ? ", stalled" + (closed != null ? " (" + closed + ")" : "") + ", Android microphone instead" : ""));
+            } catch (RuntimeException ignored) {
+                // The session ended.
+            }
+        }
+
+        /**
+         * Feeds the detector until stopped. For the stream, returns true when it closed or sent nothing for
+         * {@link #STREAM_STALL_MS} (muted, a web page took the microphone, Battery Saver), so the caller can go on
+         * with the Android microphone.
+         */
+        private boolean listen(Microphone mic, boolean stream) {
             Thresholds th = thresholds;
             final TapDetector detector = new TapDetector(th.minLevelDb, th.jumpDb, th.bassRiseDb, th.bassBalanceDb,
                     new TapDetector.Listener() {
@@ -1102,14 +1185,20 @@ public final class TapSnoozePlugin implements KioskPlugin {
             });
             short[] buffer = new short[Microphone.RATE / 50];
             long lastStatus = System.nanoTime();
+            long lastData = lastStatus;
             while (!stopping) {
                 int count = mic.read(buffer);
-                if (stopping) return;
+                if (stopping) return false;
                 if (count < 0) {
+                    if (stream) return true;
                     status(texts.t("status.micStopped", "Android error " + count), true);
-                    return;
+                    return false;
                 }
-                if (count == 0) continue;
+                if (count == 0) {
+                    if (stream && System.nanoTime() - lastData > STREAM_STALL_MS * 1000000L) return true;
+                    continue;
+                }
+                lastData = System.nanoTime();
                 th = thresholds;
                 detector.configure(th.minLevelDb, th.jumpDb, th.bassRiseDb, th.bassBalanceDb);
                 detector.bassOnsets(config.bassOnsets);
@@ -1124,6 +1213,7 @@ public final class TapSnoozePlugin implements KioskPlugin {
                     }
                 }
             }
+            return false;
         }
 
         /** Acts on taps and mentions the other onsets loud enough to matter. Quiet ones would only flood the readings. */

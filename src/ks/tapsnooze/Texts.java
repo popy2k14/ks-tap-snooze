@@ -57,6 +57,9 @@ final class Texts {
         put("status.waitingSunrise", "Ready (%s). The microphone opens only during an alarm's sunrise.");
         put("status.waitingNoSunrise",
                 "Ready (%s), but this Kiosk Satellite cannot end a sunrise from a plugin. The microphone stays closed.");
+        put("source.stream", "echo-cancelled stream");
+        put("source.android", "Android microphone");
+        put("source.fallback", "Android microphone, the stream is unavailable");
         put("status.listening", "Listening for a tap (%s).");
         put("status.listeningSunrise", "Listening for a tap during the sunrise (%s).");
         put("status.sunriseEnded", "Ended the sunrise at %s after a tap. The alarm still rings at its time.");

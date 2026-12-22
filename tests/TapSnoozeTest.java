@@ -7,7 +7,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import me.jxl.kiosk.plugins.PluginHost;
 
 public final class TapSnoozeTest {
-    static final class Host implements PluginHost {
+    static class Host implements PluginHost {
         final List<String> commands = new CopyOnWriteArrayList<>();
         final List<String> subscriptions = new CopyOnWriteArrayList<>();
         final List<String> statuses = new CopyOnWriteArrayList<>();
@@ -145,6 +145,11 @@ public final class TapSnoozeTest {
         calibrationShowsVerdict();
         ringSnoozesAreCounted();
         shownTextsAreEnglishSpeechFollowsLanguage();
+        streamIsPreferred();
+        streamCanBeTurnedOff();
+        pausedStreamFallsBackToAndroid();
+        missingStreamFallsBackToAndroid();
+        ksMicrophoneSettlesAndCountsGaps();
         System.out.println("TapSnoozeTest passed");
     }
 
@@ -161,7 +166,39 @@ public final class TapSnoozeTest {
     }
 
     static TapSnoozePlugin plugin() {
-        return new TapSnoozePlugin(Mic::new, Confirm::new);
+        // The test host has no openMicrophone, like a kiosk without the capability: the real stream falls back.
+        return new TapSnoozePlugin(Mic::new, KsMicrophone::new, Confirm::new);
+    }
+
+    /** Fake Kiosk Satellite stream: works like Mic, or stays silent (paused) with stall set. */
+    static final class StreamMic implements Microphone {
+        static final AtomicInteger open = new AtomicInteger();
+        static volatile boolean stall;
+        private final Mic inner = new Mic();
+        private boolean isOpen;
+
+        public String open(String source) {
+            open.incrementAndGet();
+            isOpen = true;
+            return null;
+        }
+        public int read(short[] buffer) {
+            if (!stall) return inner.read(buffer);
+            try {
+                Thread.sleep(20);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return 0;
+        }
+        public void close() {
+            if (isOpen) open.decrementAndGet();
+            isOpen = false;
+        }
+    }
+
+    static TapSnoozePlugin streamPlugin() {
+        return new TapSnoozePlugin(Mic::new, h -> new StreamMic(), Confirm::new);
     }
 
     static Map<String, Object> settings(Object... pairs) {
@@ -839,5 +876,120 @@ public final class TapSnoozeTest {
 
     static void check(boolean condition, String what) {
         if (!condition) throw new AssertionError(what);
+    }
+
+    static void streamIsPreferred() throws Exception {
+        Host host = new Host();
+        StreamMic.stall = false;
+        TapSnoozePlugin p = streamPlugin();
+        p.start(host, settings("snoozeDelayMs", 100));
+        phase(p, host, "ringing");
+        waitFor(() -> StreamMic.open.get() == 1, "the stream opens while ringing");
+        waitFor(() -> host.lastStatus().contains("echo-cancelled stream"), "status names the stream: " + host.lastStatus());
+        check(Mic.open.get() == 0, "the Android microphone stays closed");
+        Mic.taps.set(1);
+        waitFor(() -> host.commands.contains("snoozeAlarm"), "a tap on the stream snoozes");
+        Mic.taps.set(0);
+        phase(p, host, "idle");
+        check(StreamMic.open.get() == 0, "the stream closes when the alarm ends");
+        p.stop();
+    }
+
+    static void streamCanBeTurnedOff() throws Exception {
+        Host host = new Host();
+        StreamMic.stall = false;
+        TapSnoozePlugin p = streamPlugin();
+        p.start(host, settings("ksStream", false));
+        phase(p, "ringing");
+        waitFor(() -> Mic.open.get() == 1, "the Android microphone opens");
+        check(StreamMic.open.get() == 0, "the stream stays closed when turned off");
+        waitFor(() -> host.lastStatus().contains("Android microphone)"), "status names Android: " + host.lastStatus());
+        phase(p, "idle");
+        p.stop();
+    }
+
+    static void pausedStreamFallsBackToAndroid() throws Exception {
+        Host host = new Host();
+        StreamMic.stall = true;
+        TapSnoozePlugin p = streamPlugin();
+        p.start(host, settings());
+        phase(p, "ringing");
+        waitFor(() -> StreamMic.open.get() == 1, "the stream opens");
+        for (int i = 0; i < 500 && Mic.open.get() == 0; i++) Thread.sleep(10);
+        check(Mic.open.get() == 1 && StreamMic.open.get() == 0, "a silent stream gives way to the Android microphone");
+        check(host.lastStatus().contains("stream is unavailable"), "status says so: " + host.lastStatus());
+        phase(p, "idle");
+        check(Mic.open.get() == 0, "closed when the alarm ends");
+        StreamMic.stall = false;
+        p.stop();
+    }
+
+    static void missingStreamFallsBackToAndroid() throws Exception {
+        Host host = new Host();
+        TapSnoozePlugin p = plugin();
+        p.start(host, settings());
+        phase(p, "ringing");
+        waitFor(() -> Mic.open.get() == 1, "without openMicrophone the Android microphone opens");
+        waitFor(() -> host.lastStatus().contains("stream is unavailable"), "status says so: " + host.lastStatus());
+        TapSnoozePlugin.Thresholds android = new TapSnoozePlugin.Thresholds(new TapSnoozePlugin.Config(settings()), "cronos", false);
+        TapSnoozePlugin.Thresholds stream = new TapSnoozePlugin.Thresholds(new TapSnoozePlugin.Config(settings()), "cronos", true);
+        check(android.minLevelDb == -48 && stream.minLevelDb == Profile.STREAM_MIN_LEVEL_DB, "each source has its minimum loudness");
+        TapSnoozePlugin.Thresholds manual = new TapSnoozePlugin.Thresholds(new TapSnoozePlugin.Config(settings("tapMinLevelDb", -30)), "cronos", true);
+        check(manual.minLevelDb == -30, "a set minimum loudness wins on the stream too");
+        phase(p, "idle");
+        p.stop();
+    }
+
+    static void ksMicrophoneSettlesAndCountsGaps() throws Exception {
+        final me.jxl.kiosk.plugins.PluginHost.MicrophoneListener[] got = new me.jxl.kiosk.plugins.PluginHost.MicrophoneListener[1];
+        final AtomicInteger closes = new AtomicInteger();
+        Host host = new Host() {
+            @Override
+            public void openMicrophone(Map<String, Object> options, MicrophoneListener listener) {
+                check(Boolean.FALSE.equals(options.get("passive")), "holds the capture open itself");
+                got[0] = listener;
+            }
+            @Override
+            public void closeMicrophone() {
+                closes.incrementAndGet();
+            }
+        };
+        KsMicrophone mic = new KsMicrophone(host);
+        check(mic.open("Microphone") == null, "opens");
+        long frameNs = 80_000_000L;
+        long t = 5_000_000_000L;
+        int n = 0;
+        // 1.2 s of frames: the first second is dropped.
+        for (; n < 15; n++) feed(got[0], t + n * frameNs, (short) (n + 1));
+        // One missing frame, then two more.
+        feed(got[0], t + 16 * frameNs, (short) 100);
+        feed(got[0], t + 17 * frameNs, (short) 101);
+        short[] buf = new short[320];
+        int first = -1;
+        int total = 0;
+        for (int i = 0; i < 100; i++) {
+            int c = mic.read(buf);
+            if (c <= 0) break;
+            if (first < 0) first = buf[0];
+            total += c;
+        }
+        check(first == 14, "the first second is dropped, got frame " + first);
+        check(total == 4 * 1280, "the rest comes through whole: " + total);
+        check(mic.gaps() == 1, "one missing frame counted: " + mic.gaps());
+        got[0].onClosed("microphone_failed");
+        check(mic.read(buf) < 0 && "microphone_failed".equals(mic.closedReason()), "a closed stream ends reading");
+        mic.close();
+        check(closes.get() == 1, "close releases the claim once");
+        mic.close();
+        check(closes.get() == 1, "a second close does nothing");
+    }
+
+    static void feed(me.jxl.kiosk.plugins.PluginHost.MicrophoneListener l, long ts, short value) {
+        byte[] data = new byte[1280 * 2];
+        for (int i = 0; i < 1280; i++) {
+            data[2 * i] = (byte) value;
+            data[2 * i + 1] = (byte) (value >> 8);
+        }
+        l.onFrame(new me.jxl.kiosk.plugins.MicrophoneFrame(16000, 1, ts, data));
     }
 }
