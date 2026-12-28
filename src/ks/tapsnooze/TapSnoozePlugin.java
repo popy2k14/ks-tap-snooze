@@ -69,7 +69,12 @@ public final class TapSnoozePlugin implements KioskPlugin {
         final boolean calibrate;
         final long calibrateMs;
         final String source;
-        /** Kiosk Satellite's echo-cancelled microphone stream first, the Android microphone as fallback. */
+        /**
+         * Kiosk Satellite's echo-cancelled microphone stream first, the Android microphone as fallback. Off by default:
+         * on Kiosk Satellite 2026.12.42 the alarm came through that stream in bursts and counted as a tap (measured on
+         * an Echo Show 5 on 2026-12-28). The key was ksStream, on by default, in 0.10.0. Kiosk Satellite saves
+         * defaults with the settings, so only a new key turns it off for those who updated.
+         */
         final boolean stream;
         final String language;
         final String profile;
@@ -100,7 +105,7 @@ public final class TapSnoozePlugin implements KioskPlugin {
             calibrate = Boolean.TRUE.equals(s.get("calibrate"));
             calibrateMs = (long) (Math.max(1, number(s, "calibrateMinutes", 5)) * 60000);
             source = text(s, "audioSource", Microphone.SOURCES[0]);
-            stream = !Boolean.FALSE.equals(s.get("ksStream"));
+            stream = Boolean.TRUE.equals(s.get("echoCancelled"));
             language = text(s, "speechLanguage", Texts.AUTO);
             profile = text(s, "profile", Profile.AUTO);
             minLevelDb = number(s, "tapMinLevelDb", 0);

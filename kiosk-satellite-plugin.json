@@ -3,11 +3,11 @@
   "apiVersion": 1,
   "id": "ks-tap-snooze",
   "name": "Tap to Snooze",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "minAndroidSdk": 24,
   "minAppVersion": "2026.12.28",
   "entryClass": "ks.tapsnooze.TapSnoozePlugin",
-  "description": "Snoozes a ringing Kiosk Satellite alarm when you tap or slap the top of the device, like Tap to Snooze on Echo devices. A tap during an alarm's sunrise ends the sunrise and the alarm still rings at its time. It never stops an alarm. It listens through Kiosk Satellite's echo-cancelled microphone, which takes the alarm out of what it hears, and only during an alarm's sunrise, while it rings or while Calibration mode is on. Audio is measured on the device and never stored or sent.",
+  "description": "Snoozes a ringing Kiosk Satellite alarm when you tap or slap the top of the device, like Tap to Snooze on Echo devices. A tap during an alarm's sunrise ends the sunrise and the alarm still rings at its time. It never stops an alarm. The microphone is open only during an alarm's sunrise, while it rings or while Calibration mode is on. Audio is measured on the device and never stored or sent.",
   "author": "popy2k14",
   "license": "Apache-2.0",
   "icon": "icon.png",
@@ -275,16 +275,16 @@
       "description": "Calibration mode turns itself off after this long."
     },
     {
-      "key": "ksStream",
+      "key": "echoCancelled",
       "type": "boolean",
       "title": "Echo-cancelled microphone",
-      "default": true,
+      "default": false,
       "group": "Advanced",
       "visibleWhen": {
         "key": "showAdvanced",
         "equals": true
       },
-      "description": "Listens through Kiosk Satellite's own microphone stream, with its echo cancellation taking the alarm out, so lighter taps count. While that stream is paused (microphone muted, Battery Saver), the plugin uses the Android microphone instead."
+      "description": "Off listens through the Android microphone. On uses Kiosk Satellite's own microphone stream after its echo cancellation. What arrives there changes with Kiosk Satellite: on 2026.12.42 the alarm could snooze itself. While that stream is paused (microphone muted, Battery Saver), the plugin uses the Android microphone."
     },
     {
       "key": "audioSource",

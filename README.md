@@ -24,7 +24,7 @@ Or search for `Tap to Snooze` in **Settings > Plugin Manager > Browse plugins** 
 
 ## How it works
 
-While an alarm rings or its sunrise is going, the plugin listens to the device's microphone. A tap on the housing travels through the case to the microphone as a short, sudden thump with a lot of bass. Voices, music, claps and the alarm's own tone sound different: they build up more slowly, bring little bass or lift the treble far more than the bass. The plugin listens through Kiosk Satellite's own microphone stream, after its echo cancellation has taken out what the device plays, so the ringing alarm is much quieter there than the tap. Every 2.5 ms the plugin measures the loudness in four frequency bands and compares it with the moment before. A sound that is loud enough, jumps fast enough and lifts the bass enough is a tap.
+While an alarm rings or its sunrise is going, the plugin listens to the device's microphone. A tap on the housing travels through the case to the microphone as a short, sudden thump with a lot of bass. Voices, music, claps and the alarm's own tone sound different: they build up more slowly, bring little bass or lift the treble far more than the bass. Every 2.5 ms the plugin measures the loudness in four frequency bands and compares it with the moment before. A sound that is loud enough, jumps fast enough and lifts the bass enough is a tap.
 
 After a tap the plugin waits half a second and checks that the alarm still rings. A finger pressing **Stop** on the screen sounds like a tap too, and Kiosk Satellite should get to stop the alarm first. Each ring is snoozed once per ring cycle: after the snooze the microphone closes, and it opens again when the alarm rings again.
 
@@ -89,8 +89,8 @@ For example: `{nth} snooze. I'll wake you at {time}.`
 | **Bass onsets** | On | Also judges sounds whose bass alone jumps, so lighter taps count over a ringing alarm. Every check above still applies |
 | **Snooze delay** | 500 ms | How long to wait after a tap before checking the alarm still rings |
 | **Calibration ends after** | 5 min | When Calibration mode turns itself off |
-| **Echo-cancelled microphone** | On | Listens through Kiosk Satellite's microphone stream, with its echo cancellation taking the alarm out. While that stream is paused (microphone muted, Battery Saver), the plugin uses the Android microphone instead |
-| **Android audio source** | Microphone | The Android audio source used when the echo-cancelled microphone is off or paused. Microphone works on Echo Show devices |
+| **Echo-cancelled microphone** | Off | Listens through Kiosk Satellite's microphone stream, after its echo cancellation, instead of the Android microphone. What arrives there changes with Kiosk Satellite: on 2026.12.42 the alarm could snooze itself. While that stream is paused (microphone muted, Battery Saver), the plugin uses the Android microphone instead |
+| **Android audio source** | Microphone | The Android audio source used while the echo-cancelled microphone is off or paused. Microphone works on Echo Show devices |
 | **Tap log** | Off | Shows the last sounds with their measurements, for tuning |
 
 A threshold of 0 uses the device profile's value. The profile has its own minimum loudness for the echo-cancelled microphone.
@@ -125,7 +125,7 @@ Tap to Snooze sends no data anywhere. Audio is read from the microphone into mem
 ## Limitations
 
 - On Echo Show devices, the plugin hears one microphone. The second microphone is mixed away before audio reaches apps.
-- With the Android microphone (echo-cancelled microphone off or paused), a loud alarm can hide a soft tap. Tap firmly then.
+- A loud alarm can hide a soft tap. Tap firmly on the top of the device.
 - Knocking on the table the device stands on may snooze too.
 
 ## Build from source

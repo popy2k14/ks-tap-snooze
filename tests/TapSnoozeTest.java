@@ -145,8 +145,8 @@ public final class TapSnoozeTest {
         calibrationShowsVerdict();
         ringSnoozesAreCounted();
         shownTextsAreEnglishSpeechFollowsLanguage();
-        streamIsPreferred();
-        streamCanBeTurnedOff();
+        streamIsUsedWhenTurnedOn();
+        streamIsOffByDefault();
         pausedStreamFallsBackToAndroid();
         missingStreamFallsBackToAndroid();
         ksMicrophoneSettlesAndCountsGaps();
@@ -878,11 +878,11 @@ public final class TapSnoozeTest {
         if (!condition) throw new AssertionError(what);
     }
 
-    static void streamIsPreferred() throws Exception {
+    static void streamIsUsedWhenTurnedOn() throws Exception {
         Host host = new Host();
         StreamMic.stall = false;
         TapSnoozePlugin p = streamPlugin();
-        p.start(host, settings("snoozeDelayMs", 100));
+        p.start(host, settings("snoozeDelayMs", 100, "echoCancelled", true));
         phase(p, host, "ringing");
         waitFor(() -> StreamMic.open.get() == 1, "the stream opens while ringing");
         waitFor(() -> host.lastStatus().contains("echo-cancelled stream"), "status names the stream: " + host.lastStatus());
@@ -895,14 +895,14 @@ public final class TapSnoozeTest {
         p.stop();
     }
 
-    static void streamCanBeTurnedOff() throws Exception {
+    static void streamIsOffByDefault() throws Exception {
         Host host = new Host();
         StreamMic.stall = false;
         TapSnoozePlugin p = streamPlugin();
-        p.start(host, settings("ksStream", false));
+        p.start(host, settings("ksStream", true));
         phase(p, "ringing");
         waitFor(() -> Mic.open.get() == 1, "the Android microphone opens");
-        check(StreamMic.open.get() == 0, "the stream stays closed when turned off");
+        check(StreamMic.open.get() == 0, "the stream stays closed by default, whatever 0.10.0 saved");
         waitFor(() -> host.lastStatus().contains("Android microphone)"), "status names Android: " + host.lastStatus());
         phase(p, "idle");
         p.stop();
@@ -912,7 +912,7 @@ public final class TapSnoozeTest {
         Host host = new Host();
         StreamMic.stall = true;
         TapSnoozePlugin p = streamPlugin();
-        p.start(host, settings());
+        p.start(host, settings("echoCancelled", true));
         phase(p, "ringing");
         waitFor(() -> StreamMic.open.get() == 1, "the stream opens");
         for (int i = 0; i < 500 && Mic.open.get() == 0; i++) Thread.sleep(10);
@@ -927,7 +927,7 @@ public final class TapSnoozeTest {
     static void missingStreamFallsBackToAndroid() throws Exception {
         Host host = new Host();
         TapSnoozePlugin p = plugin();
-        p.start(host, settings());
+        p.start(host, settings("echoCancelled", true));
         phase(p, "ringing");
         waitFor(() -> Mic.open.get() == 1, "without openMicrophone the Android microphone opens");
         waitFor(() -> host.lastStatus().contains("stream is unavailable"), "status says so: " + host.lastStatus());
